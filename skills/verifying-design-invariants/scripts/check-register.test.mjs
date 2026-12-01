@@ -138,3 +138,40 @@ test("覆盖列写「同 P1」时沿引用核，不算零样本", () => {
   assert.doesNotMatch(r.out, /P2: git 门未核/);
   rmSync(dir, { recursive: true, force: true });
 });
+
+// —— 证据等级轴的两道门（2026-12-01 补）——
+// 缺口来自一次实测：一张表声称等级 L1，状态写「守住」，检查器 exit 0。
+// 「守住」的定义是「见过失败 + S3 绿 + 范围写清」，而 L1 按定义只有模型（S1）——
+// 两者合起来自相矛盾。矛盾不拦，等级轴就只是装饰：把 L1 写成 L2 或写成守住都不用费力。
+
+function rowWithLevel(level, { status = "守住", destruct = "见 `sources/destruct.mjs:1`" } = {}) {
+  return `| P1 | 同一笔钱只扣一次 | me | \`sources/a.ts:1\` | 单实例 | ${level} | ${destruct} | 0 | — | ${status} | __SYNC__ | |`;
+}
+
+test("状态写「守住」而等级写 L1 → 报错（自相矛盾：L1 只有模型，没有回放与守门）", () => {
+  const { dir, base } = makeRepo();
+  const reg = writeRegister(dir, [rowWithLevel("L1").replace("__SYNC__", `基线 ${base}`)]);
+  const r = run(reg, dir);
+  assert.equal(r.code, 1, `期望 exit 1，得到 ${r.code}；输出 ${r.out}`);
+  assert.match(r.out, /P1: 状态写「守住」但证据等级写 L1/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("同样的行把等级改成 L2 → 不再被那条门拦（不许误伤）", () => {
+  const { dir, base } = makeRepo();
+  const reg = writeRegister(dir, [rowWithLevel("L2").replace("__SYNC__", `基线 ${base}`)]);
+  const r = run(reg, dir);
+  assert.equal(r.code, 0, `期望 exit 0，得到 ${r.code}；输出 ${r.out}`);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("等级 L2/L3 但破坏变体列为空 → 报错（S1 出口判据第一条）", () => {
+  const { dir, base } = makeRepo();
+  for (const level of ["L2", "L3"]) {
+    const reg = writeRegister(dir, [rowWithLevel(level, { destruct: "—" }).replace("__SYNC__", `基线 ${base}`)]);
+    const r = run(reg, dir);
+    assert.equal(r.code, 1, `${level}: 期望 exit 1，得到 ${r.code}；输出 ${r.out}`);
+    assert.match(r.out, /要求有破坏变体|破坏变体列为空/);
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
