@@ -133,10 +133,12 @@ PATH=${NODE_BIN:-/usr/local/bin}:$PATH node scripts/check-examples.mjs
 
 版本、`statechart` 不吃序列变量（会把模型跑崩）、TLC 的 `-workers` 与「状态数不是可复现量」——全部只在 `references/toolchain.md` 里维护，正文不再复述（同一件事写两遍，迟早一处改一处漏）。
 
-**冒烟测试（改这个技能前先跑一遍）**：三对可跑的例子——
+**冒烟测试（改这个技能前先跑一遍）**：五组可跑的例子——
 - `examples/view-window/`：`bash examples/view-window/run.sh` → 0（正确版 5 状态 / 4 条边 + 破坏变体报红）
 - `examples/liveness/`：`bash examples/liveness/run.sh` → 0（公平版守住 + 抽掉 `WF_vars` 后 `AlwaysEventuallyReady was violated`）
 - `examples/log-check/`：PASS / FAIL（指到步号与字段）/ UNDECIDED（缺字段）三个判定，退出码 0 / 1 / 2
+- `examples/replay-bridge/`：真跑 TLC 取反例再逐步回放到真实代码；五个判定 0 / 1 / 1 / 1 / 2（违规复现 / 复现不出 / 映射缺失 / 漏字段 / 证据不足）
+- `examples/param-process/`：参数化进程；抽掉 `await` 守卫即破（runner 退出码 0 / 1 / 2）
 前两个 runner 在临时目录里跑模型，技能树保持只读（跑完树哈希不变）。命令与预期输出写在各目录的 `README.md`。
 
 ## 跟已装判据技能怎么配合（别抄，直接调）
@@ -188,4 +190,5 @@ PATH=${NODE_BIN:-/usr/local/bin}:$PATH node scripts/check-examples.mjs
 - `examples/view-window/` — 可跑的冒烟测试（正确版 / 破坏变体）
 - `examples/liveness/` — 活性性质的破坏变体：抽掉公平性
 - `examples/param-process/` — 参数化进程（一个算法 N 个实例）：`process P \in {1,2}` 不写括号；抽掉 `await` 守卫即破
+- `examples/replay-bridge/` — S2 的最小可用桥接：`tlc2.TLC -dumpTrace json` 取反例 → 按动作名逐步映射到真实调用；五种判定（复现 / 复现不出 / 映射不上 / 漏字段 / 证据不足）各配一个被测对象
 - `examples/log-check/` — S4 的最小可用日志校验器（Node，无依赖）
