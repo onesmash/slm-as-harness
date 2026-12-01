@@ -114,8 +114,9 @@ cd <模型目录>
 # 改过这个技能本身之后（先 cd 到技能目录），四件事全跑：
 PATH=${NODE_BIN:-/usr/local/bin}:$PATH node --test scripts/check-register.test.mjs \
   scripts/check-register.contract.test.mjs scripts/check-guards.test.mjs \
-  scripts/s5-clean-shell.test.mjs scripts/check-examples.test.mjs
-# 0 = 全绿（46 条）。注意 `node --test scripts/` 这种目录写法在 Node 23 上会 MODULE_NOT_FOUND，
+  scripts/s5-clean-shell.test.mjs scripts/check-examples.test.mjs \
+  scripts/check-mutation.test.mjs
+# 0 = 全绿（72 条）。注意 `node --test scripts/` 这种目录写法在 Node 23 上会 MODULE_NOT_FOUND，
 # 必须逐个点名——所以下面这些命令是唯一入口，别在别处再手敲一版。
 
 # 交叉引用：反引号里的技能自有路径还指得到吗

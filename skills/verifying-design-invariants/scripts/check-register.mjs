@@ -166,7 +166,9 @@ function isEmptyEvidence(text) {
 // 不能用裸数字匹配：`sources/a.ts:1` 里的 1 是行号，`a.ts:12` 里的 12 也是行号。
 // 只认 `exit N` / `rc=N` / `rc N` / `退出码 N` 这几种写法，N ∈ {1,12,13}。
 // 顺手排掉 `exit 0`——那不是破坏变体，那是通过。
-const FAIL_EXIT = /(?:exit|rc\s*=?|退出码)\s*(1|12|13)\b/i;
+// `rc` 后面必须真的有一个分隔（`=` 或空白），不能「rc12」这种裸拼接就放行——
+// 那等于给「带标签」这条宣称开了条门缝。`exit 1.5` 不匹配：退出码是整数。
+const FAIL_EXIT = /(?:exit\s+|rc\s*=\s*|rc\s+|退出码\s*)(1|12|13)(?![\d.])/i;
 function hasFailureExit(text) {
   return FAIL_EXIT.test(text);
 }
