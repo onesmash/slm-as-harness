@@ -162,6 +162,15 @@ function isEmptyEvidence(text) {
   return t === "" || EMPTY_EVIDENCE.test(t);
 }
 
+// 破坏变体里「红过」的证据必须是一个**带标签的**失败退出码。
+// 不能用裸数字匹配：`sources/a.ts:1` 里的 1 是行号，`a.ts:12` 里的 12 也是行号。
+// 只认 `exit N` / `rc=N` / `rc N` / `退出码 N` 这几种写法，N ∈ {1,12,13}。
+// 顺手排掉 `exit 0`——那不是破坏变体，那是通过。
+const FAIL_EXIT = /(?:exit|rc\s*=?|退出码)\s*(1|12|13)\b/i;
+function hasFailureExit(text) {
+  return FAIL_EXIT.test(text);
+}
+
 const SAME_AS = /同\s*(P[0-9]+)/i;
 
 function filesForRow(row, header, byId, depth = 0) {
@@ -334,8 +343,15 @@ function checkRow(header, row, root) {
       if (!/(由|用|归)[^。；]*?(覆盖|守|负责)/.test(g)) {
         (isPlaceholder ? warns : errors).push(`${id}: 不建模 但没写谁覆盖（写成「不建模：<理由>；由<谁>覆盖」）`);
       }
-    } else if (g && !/^L[123]\b/.test(g)) {
-      (isPlaceholder ? warns : errors).push(`${id}: 证据等级只允许 L1/L2/L3 或「不建模：…；由…覆盖」，读到「${g.slice(0, 40)}」`);
+    } else if (g && !/^L[123]C?\b/.test(g)) {
+      (isPlaceholder ? warns : errors).push(`${id}: 证据等级只允许 L1/L2/L3（可带 C 后缀表示 CONDITIONAL）或「不建模：…；由…覆盖」，读到「${g.slice(0, 40)}」`);
+    }
+    // —— CONDITIONAL：证明成立但依赖未消解的假设（抄自 FalkorDB 的 conditional 分类）——
+    // FalkorDB 把 3,009 个函数里的 13 个标成 CONDITIONAL，逐行写明「只在某个未证明的假设下成立」。
+    // 不给这一档，登记表就只能把这类性质压成「未判定」，读的人分不清
+    // 「没做验证」和「验证了但有前提」——而后者是绝大多数真实证明的状态。
+    if (/^L[123]C\b/i.test(g) && !/(假设|依赖|若|前提|assuming|given)/.test(g)) {
+      (isPlaceholder ? warns : errors).push(`${id}: 等级标了 CONDITIONAL（L2C/L3C），但没写出未消解的假设——「有前提的证明」和「没做验证」必须能分开读`);
     }
   }
 
@@ -343,8 +359,11 @@ function checkRow(header, row, root) {
   // 等级一律取**首 token**（`^L[123]`），不在整格里找 `L3` 字样：
   //   「L2（曾 L3）」这类历史注记、备注里提到未来等级，都不该被当成当前等级。
   const levelText = cell("证据等级").trim();
-  const LEVEL = (levelText.match(/^\s*(L[123])\b/i) || [])[1]?.toUpperCase() || null;
-  if (LEVEL === "L3") {
+  const levelMatch = levelText.match(/^\s*(L[123](?:C)?)\b/i);
+  const LEVEL = levelMatch ? levelMatch[1].toUpperCase() : null;
+  const BASE_LEVEL = LEVEL ? LEVEL.replace(/C$/, "") : null;   // L2C → L2，其余门按基础等级判
+  const IS_CONDITIONAL = Boolean(LEVEL && /C$/.test(LEVEL));
+  if (BASE_LEVEL === "L3") {
     const why = !has("S4")
       ? "表头没有「S4 日志」列，无法支撑 L3（L3 = L2 + 真实日志）"
       : !/\bPASS\b/i.test(cell("S4"))
@@ -365,9 +384,25 @@ function checkRow(header, row, root) {
   // 而「守住」的定义是「见过失败 + S3 绿 + 范围写清」。两者合起来是自相矛盾：
   // 真守住了，就不是 L1；还只是 L1，就没守住。这条矛盾此前零拦截，
   // 于是「把 L1 写成守住」是整套登记表里最省力的一条假绿路径。
-  if (bare === "守住" && LEVEL === "L1") {
+  if (bare === "守住" && BASE_LEVEL === "L1") {
     const msg = `${id}: 状态写「守住」但证据等级写 L1（挡住假守住的三项证据：见过失败、S3 绿、反例回放）——"守住"至少是 L2；只有模型时状态应为「未判定」`;
     (isPlaceholder ? warns : errors).push(msg);
+  }
+
+  // —— vacuity 门（抄自 bide 的 vacuity check）——
+  // bide 的做法：每个「通过」的配置再跑一次，把「效果永不发生」当不变量，
+  // **TLC 必须报它违反**。否则说明模型里根本没有可达路径——那个通过是空的。
+  //
+  // 登记表这一侧能核的只有一件事：这一行到底有没有一个**真的红过的配置**。
+  // 「破坏变体」列写了字不等于它红过；写了 exit 1/12/13 才是「红过」的证据。
+  // 没有这个数的「守住」，零样本 —— 和 bide 那块 vacuity 的空转是同一回事。
+  if (bare === "守住" && has("破坏变体")) {
+    const dv = cell("破坏变体").trim();
+    if (!isEmptyEvidence(dv) && !hasFailureExit(dv)) {
+      // 写了破坏变体，但里面没有任何「失败」口径的退出码：
+      // 要么是只写了文件/命令没写结果，要么写了 exit 0（那不是破坏变体，那是通过）。
+      (isPlaceholder ? warns : errors).push(`${id}: 守住 的破坏变体里没有失败退出码（1/12/13）——只写「见 X」或写 exit 0 都证明不了它红过；没有红过的检查没有分辨力（vacuity）`);
+    }
   }
 
   // 「报红」是唯一允许挂在低等级的状态：报红本身就可能只由模型给出（L1 也算发现）。
@@ -376,12 +411,12 @@ function checkRow(header, row, root) {
   //
   // 与下面 `守住` 分支里那道门的分工：那道门管 `守住` 行，这道门只补**非守住**的 L2/L3
   // （例如状态写「未判定」但等级标 L2）。不做这个划分，同一行会报两条同因 ERROR。
-  if (LEVEL && LEVEL !== "L1" && !/^不建模/.test(levelText) && bare !== "守住") {
+  if (BASE_LEVEL && BASE_LEVEL !== "L1" && !/^不建模/.test(levelText) && bare !== "守住") {
     if (!has("破坏变体")) {
       // 整列缺失不是「没问题」，是「这道门根本没跑」——必须说出来，不能静默跳过。
-      (isPlaceholder ? warns : errors).push(`${id}: 证据等级 ${LEVEL} 需要「破坏变体」列做判据，但表头没有这一列——这道门没跑，不是通过`);
+      (isPlaceholder ? warns : errors).push(`${id}: 证据等级 ${BASE_LEVEL} 需要「破坏变体」列做判据，但表头没有这一列——这道门没跑，不是通过`);
     } else if (isEmptyEvidence(cell("破坏变体"))) {
-      (isPlaceholder ? warns : errors).push(`${id}: 证据等级 ${LEVEL} 要求有破坏变体（S1 出口判据第一条），但「破坏变体」列是空的`);
+      (isPlaceholder ? warns : errors).push(`${id}: 证据等级 ${BASE_LEVEL} 要求有破坏变体（S1 出口判据第一条），但「破坏变体」列是空的`);
     }
   }
 

@@ -24,7 +24,7 @@ description: "把一条设计不变量押送到线上代码：S0 选点 + 五站
 | 站 | 动作 | 出口判据（不满足不许进下一站） | 产物 |
 |---|---|---|---|
 | **S0 选点** | 只挑「坏了最贵 × 测试最摸不到」的性质 | 每条性质一句话、一个 owner、覆盖的文件/函数、sync commit | 性质登记表（`templates/property-register.md`） |
-| **S1 建模** | 先画图让人确认转移对不对，再写模型：默认手写 TLA+ 加显式 `pc`，也可用 PlusCal（多实例进程写 `process P \in {1,2}`，**不写括号**；见 `examples/param-process/`） | ①**见过它失败**（每条性质一个破坏变体，且报红）②反例能读成人话的步骤序列 ③bounds 写清 | `.tla` / `.cfg` / `chart.mmd` / 反例轨迹 |
+| **S1 建模** | 先画图让人确认转移对不对，再写模型：默认手写 TLA+ 加显式 `pc`，也可用 PlusCal（多实例进程写 `process P \in {1,2}`，**不写括号**；见 `examples/param-process/`） | ①**见过它失败**（每条性质一个 mutation 配置，且**真实报红**——登记表里必须写出失败退出码，`scripts/check-mutation.mjs` 逐条核）②反例能读成人话的步骤序列 ③bounds 写清 | `.tla` / `.cfg` / `chart.mmd` / 反例轨迹 / `verification/expectations.json` |
 | **S2 桥接** | 把 TLC 反例**逐步**映射成真实调用 | 同一条违规在真实代码上有**可重放**的失败用例；复现不出 → 先疑模型，不是先疑代码 | 失败用例（先红） |
 | **S3 守门** | ub-mode：先写会失败的测试，亲眼看它按预期理由失败 | ①红是**预期那个**理由 ②变绿 ③「全函数返回空时这条测试仍然失败」 | 提交 + why / what / how proved |
 | **S4 上线** | 用规格校验真实日志（不需额外埋点），或断言常开 | 能报出**模型未覆盖**的行为；报出即回 S1 改模型 | 日志对规格的报告 / 线上断言 |
@@ -180,7 +180,8 @@ PATH=${NODE_BIN:-/usr/local/bin}:$PATH node scripts/check-examples.mjs
 - `templates/property-register.md` — 性质登记表模板（状态单值 + 范围 + 证据等级 + 退出码）
 - `templates/verification-record.md` — 多主体分工的签名表与分区格式
 - `references/pilot-findings.md` — 一次真实多主体试点的十条摩擦，以及每条改成了什么结构
-- `scripts/check-register.mjs` — 登记表机器核对器（exit 0/1/2；表格中断/证据指空 = 1；零候选 = 2）
+- `scripts/check-register.mjs` — 登记表机器核对器（exit 0/1/2；表格中断/证据指空 = 1；零候选 = 2）；含 **vacuity 门**（破坏变体必须写出失败退出码 `exit 1/12/13`，只写「见 X」或 `exit 0` 报错）与 **CONDITIONAL 等级**（`L2C`/`L3C` 必须写出未消解的假设）
+- `scripts/check-mutation.mjs` — mutation 配置核对器（exit 0/1/2）：读 `verification/expectations.json`，每条配置按 `kind`（current/mutation/fix）核它的结果是不是声明的那样；工具链优先 `EVERYSTATE`，其次 `TLA2TOOLS`，都没有报未判定
 - `scripts/check-register.contract.test.mjs` — 把上面那张退出码表变成可执行断言：文档说 exit 几，测试就要求 exit 几（零样本、裸文件名、参数顺序都在内）
 - `scripts/check-guards.test.mjs` — 两个守卫核对器的行为锁：`check-paths` 的断链/孤儿/零候选/悬空指路，`check-portability` 的四类本机信息与 `${VAR:-…}` 豁免
 - `scripts/s5-clean-shell.test.mjs` — S5 判据 ①④ 的行为锁：`env -i` 干净 shell 跑三个核对器；示例从零连跑两次都是 0 且不留中间产物

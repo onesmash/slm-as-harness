@@ -49,7 +49,7 @@ function makeRepo() {
   return { dir, base: sh(dir, ["git", "rev-parse", "HEAD"]) };
 }
 
-function row({ sync, covered = "`sources/a.ts:1`", status = "守住", promise = "", evidence = "见 `sources/destruct.mjs:1`",
+function row({ sync, covered = "`sources/a.ts:1`", status = "守住", promise = "", evidence = "`sources/destruct.mjs:1` → exit 1",
              level = "L2", s4 = "—" } = {}) {
   return `| P1 | 同一笔钱只扣一次 | me | ${covered} | 单实例 | ${level} | ${evidence} | 0 | ${s4} | ${status} | ${sync} | ${promise} |`;
 }
@@ -235,14 +235,14 @@ test("摩擦1：状态不是单值 → exit 1；括号里写范围是合法写�
 // 结论是「会随输入增长的数字不能当守住证据」，只能记成观察。
 test("摩擦5：守住 行挂会漂的数字 → WARN；--strict 下 exit 1；标了观察值则放行", () => {
   const { dir, base } = makeRepo();
-  const drift = writeRegister(dir, [row({ sync: `基线 ${base}`, evidence: "S4 exit 0 / FAIL=0 / 1,718 步" })]);
+  const drift = writeRegister(dir, [row({ sync: `基线 ${base}`, evidence: "S4 exit 0 / FAIL=0 / 1,718 步 / 破坏变体 → exit 1" })]);
   const r1 = runAt(drift, dir);
   assert.equal(r1.code, 0, `默认只 WARN，得到 ${r1.code}；输出 ${r1.out}`);
   assert.match(r1.out, /随输入增长的数字/);
   const r2 = runAt(drift, dir, ["--strict"]);
   assert.equal(r2.code, 1, `--strict 应 exit 1，得到 ${r2.code}`);
 
-  const observed = writeRegister(dir, [row({ sync: `基线 ${base}`, evidence: "S4 exit 0 / 1,718 步（观察值，非不变量）" })]);
+  const observed = writeRegister(dir, [row({ sync: `基线 ${base}`, evidence: "S4 exit 0 / 1,718 步（观察值，非不变量） / 破坏变体 → exit 1" })]);
   const r3 = runAt(observed, dir);
   assert.doesNotMatch(r3.out, /随输入增长的数字/);
   rmSync(dir, { recursive: true, force: true });

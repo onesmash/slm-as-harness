@@ -30,12 +30,15 @@ function makeRepo() {
   mkdirSync(join(dir, "sources"), { recursive: true });
   writeFileSync(join(dir, "sources", "a.ts"), "export const a = 1;\n");
   writeFileSync(join(dir, "sources", "destruct.mjs"), "// 破坏变体入口\n");
+  // vacuity 用例会写「run.sh → exit 1」：run.sh 必须真实存在，
+  // 否则先被「引用的文件名翻不到」那道门挡住，测到的不是 vacuity。
+  writeFileSync(join(dir, "run.sh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   sh(dir, ["git", "add", "-A"]);
   sh(dir, ["git", "commit", "-q", "-m", "base"]);
   return { dir, base: sh(dir, ["git", "rev-parse", "HEAD"]) };
 }
 
-function row({ sync, covered = "`sources/a.ts:1`", status = "守住", promise = "", evidence = "见 `sources/destruct.mjs:1`" } = {}) {
+function row({ sync, covered = "`sources/a.ts:1`", status = "守住", promise = "", evidence = "`sources/destruct.mjs:1` → exit 1" } = {}) {
   // 证据命令必须指得到真文件：守住 行写 `node x.mjs` 这种翻不到的名字，机器核对会报红
   return `| P1 | 同一笔钱只扣一次 | me | ${covered} | 单实例 | L2 | ${evidence} | 0 | — | ${status} | ${sync} | ${promise} |`;
 }
@@ -144,7 +147,7 @@ test("覆盖列写「同 P1」时沿引用核，不算零样本", () => {
 // 「守住」的定义是「见过失败 + S3 绿 + 范围写清」，而 L1 按定义只有模型（S1）——
 // 两者合起来自相矛盾。矛盾不拦，等级轴就只是装饰：把 L1 写成 L2 或写成守住都不用费力。
 
-function rowWithLevel(level, { status = "守住", destruct = "见 `sources/destruct.mjs:1`" } = {}) {
+function rowWithLevel(level, { status = "守住", destruct = "`sources/destruct.mjs:1` → exit 1" } = {}) {
   return `| P1 | 同一笔钱只扣一次 | me | \`sources/a.ts:1\` | 单实例 | ${level} | ${destruct} | 0 | — | ${status} | __SYNC__ | |`;
 }
 
@@ -249,5 +252,61 @@ test("不建模 + 未判定 是合法写法，不该被任何一道门拦", () =
   const r = run(reg, dir);
   const relevant = (r.json?.errors ?? []).filter((e) => /不建模|破坏变体/.test(e));
   assert.equal(relevant.length, 0, `合法写法被误伤：${relevant.join(" | ")}`);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// —— 三条开源实践（2026-12-01，来自 bide / LibrePhotos / FalkorDB）——
+
+// ① vacuity（bide）：写着「破坏变体」不等于它红过。必须出现失败退出码。
+// 12 列表头下，标示破坏变体的那一列叫「破坏变体 / 证据命令」；退出码是独立的一列。
+// 所以「红过」的唯一去处就是那一格里的 1/12/13。
+function vacuityRow(destruct) {
+  return `| P1 | 同一笔钱只扣一次 | me | \`sources/a.ts:1\` | 单实例 | L2 | ${destruct} | 0 | — | 守住 | __SYNC__ | |`;
+}
+
+test("vacuity：守住 的破坏变体只写「见 X」→ 报错（没红过等于没测过）", () => {
+  const { dir, base } = makeRepo();
+  const reg = writeRegister(dir, [vacuityRow("见 `sources/a.ts:1`").replace("__SYNC__", `基线 ${base}`)]);
+  const r = run(reg, dir);
+  assert.equal(r.code, 1, `期望 exit 1，得到 ${r.code}；${r.out}`);
+  assert.match(r.out, /没有失败退出码|vacuity/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("vacuity：破坏变体写 exit 0 → 报错（那不是破坏变体，那是通过）", () => {
+  const { dir, base } = makeRepo();
+  const reg = writeRegister(dir, [vacuityRow("run.sh → exit 0").replace("__SYNC__", `基线 ${base}`)]);
+  const r = run(reg, dir);
+  assert.equal(r.code, 1, `期望 exit 1，得到 ${r.code}；${r.out}`);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("vacuity：写 exit 1 或 exit 12 都算红过（两套退出码都认）", () => {
+  const { dir, base } = makeRepo();
+  for (const dv of ["run.sh → exit 1", "tlc → exit 12"]) {
+    const reg = writeRegister(dir, [vacuityRow(dv).replace("__SYNC__", `基线 ${base}`)]);
+    const r = run(reg, dir);
+    assert.equal(r.code, 0, `[${dv}] 期望 exit 0，得到 ${r.code}；${r.out}`);
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// ③ CONDITIONAL（FalkorDB）：证明成立但有未消解假设，必须把假设写出来。
+test("CONDITIONAL：标 L2C 却没写假设 → 报错", () => {
+  const { dir, base } = makeRepo();
+  const reg = writeRegister(dir, [rowWithLevel("L2C").replace("__SYNC__", `基线 ${base}`)]);
+  const r = run(reg, dir);
+  assert.equal(r.code, 1, `期望 exit 1，得到 ${r.code}；${r.out}`);
+  assert.match(r.out, /CONDITIONAL/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("CONDITIONAL：标 L2C 并写了假设 → 通过；不带 C 的 L2 不受这条门管", () => {
+  const { dir, base } = makeRepo();
+  for (const lvl of ["L2C（假设：调用方已持锁）", "L2"]) {
+    const reg = writeRegister(dir, [rowWithLevel(lvl).replace("__SYNC__", `基线 ${base}`)]);
+    const r = run(reg, dir);
+    assert.equal(r.code, 0, `[${lvl}] 期望 exit 0，得到 ${r.code}；${r.out}`);
+  }
   rmSync(dir, { recursive: true, force: true });
 });
