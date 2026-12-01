@@ -75,7 +75,24 @@ async function main() {
   const ce = readCounterexample(tracePath);
   if (ce.undecided) die(UNDECIDED, "UNDECIDED", ce.undecided);
 
-  const steps = ce.actions.map(normalizeStep).filter(Boolean);
+  // 每一条动作都必须解析得出动作名。
+  // **不许 filter 掉解析不出的步**：4 步轨迹里丢 1 步，剩下 3 步从头对上模型，
+  // 逐步比对全绿、违规照样复现，最后判 PASS —— 这是一条完全静默的假通过，
+  // 而且正是 S2 判据「把反例里的每一步都指出来，一步不缺」要防的那件事。
+  const steps = [];
+  const unparsed = [];
+  ce.actions.forEach((a, i) => {
+    const step = normalizeStep(a);
+    if (step) steps.push(step);
+    else unparsed.push(i + 1);
+  });
+  if (unparsed.length > 0) {
+    die(FAIL, "FAIL", `反例第 ${unparsed.join("、")} 步解析不出动作名——不许跳过：跳过之后剩下的步会从头对上模型，全绿也是假的`, {
+      totalActions: ce.actions.length,
+      unparsedSteps: unparsed,
+      parsedSteps: steps.length,
+    });
+  }
   if (steps.length === 0) {
     die(UNDECIDED, "UNDECIDED", "反例的每条动作都解析不出动作名：格式不认识");
   }
@@ -93,6 +110,12 @@ async function main() {
     if (impl[need] === undefined) {
       die(UNDECIDED, "UNDECIDED", `真实实现没有导出 ${need}：无法回放（不许猜默认值）`);
     }
+  }
+
+  // `compared` 由被测对象自己声明，回放器只能强制它**非空**，不能强制它**正确**。
+  // 空的 compared 等于把逐步比对整道判据关掉，却仍然判 PASS —— 那是被测方单方面降低标准。
+  if (!Array.isArray(impl.compared) || impl.compared.length === 0) {
+    die(UNDECIDED, "UNDECIDED", "实现导出的 compared 是空数组：逐步比对会整道跳过，等于没有核对（不许当成通过）");
   }
 
   const store = impl.createStore();

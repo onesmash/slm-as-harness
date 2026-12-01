@@ -12,7 +12,9 @@
 #   ② 正确实现 + 同一条反例     → FAIL（复现不出 → 先疑模型，而不是宣布代码没错）
 #   ③ 动作表少一条 + 同一条反例 → FAIL（映射不上 = 抽象过头）
 #   ④ compared 漏一个变量 + 同一条反例 → FAIL（逐步比对全绿，只有「违规复现」能抓）
-#   ⑤ 只有状态没有动作的反例     → UNDECIDED（证据不足，不许算通过）
+#   ⑤ 反例某步解析不出动作名     → FAIL（不许 filter 掉——丢步之后全绿也是假的）
+#   ⑥ 被测对象把 compared 写空     → UNDECIDED（逐步比对整道关掉，不许算通过）
+#   ⑦ 只有状态没有动作的反例     → UNDECIDED（证据不足，不许算通过）
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NODE_DIR="${NODE_BIN:-/usr/local/bin}"
@@ -54,6 +56,21 @@ delete d.counterexample.action;
 fs.writeFileSync("trace-states-only.json", JSON.stringify(d));
 ' || { echo "未判定：造不出 states-only 反例" >&2; exit 2; }
 
+# —— 造第五种反例：某一步解析不出动作名 ——
+# 这是最危险的一种：丢掉那一步之后，剩下的步会从头对上模型，逐步比对全绿、违规照样复现，
+# 最后判 PASS。回放器必须报 FAIL，不许 filter 掉继续跑。
+node -e '
+const fs = require("node:fs");
+const d = JSON.parse(fs.readFileSync("trace.json", "utf8"));
+delete d.counterexample.action[1][1].name;
+fs.writeFileSync("trace-broken-step.json", JSON.stringify(d));
+' || { echo "未判定：造不出 broken-step 反例" >&2; exit 2; }
+
+# —— 造空 compared 的被测对象 ——
+# 被测对象把 compared 写空，等于把逐步比对整道判据关掉。回放器必须报 UNDECIDED。
+sed 's/^export const compared = .*$/export const compared = [];/' "$HERE/ledger-bug.mjs" > ledger-empty-compared.mjs \
+  || { echo "未判定：造不出 empty-compared 被测对象" >&2; exit 2; }
+
 fail=0
 expect() { # $1=名称 $2=预期 rc $3..=命令
   local name="$1" want="$2"; shift 2
@@ -72,10 +89,12 @@ expect bug-pass    0 node "$HERE/replay.mjs" trace.json                 "$HERE/l
 expect green-fail  1 node "$HERE/replay.mjs" trace.json                 "$HERE/ledger.mjs"
 expect unmapped    1 node "$HERE/replay.mjs" trace.json                 "$HERE/ledger-unmapped.mjs"
 expect missing-var 1 node "$HERE/replay.mjs" trace.json                 "$HERE/ledger-missing-var.mjs"
+expect broken-step 1 node "$HERE/replay.mjs" trace-broken-step.json     "$HERE/ledger-bug.mjs"
+expect empty-compared 2 node "$HERE/replay.mjs" trace.json              ledger-empty-compared.mjs
 expect states-only 2 node "$HERE/replay.mjs" trace-states-only.json     "$HERE/ledger-bug.mjs"
 
 if [ "$fail" = "0" ]; then
-  echo "PASS replay-bridge：TLC 反例逐步映射到真实调用（复现 / 复现不出 / 映射缺失 / 证据不足 四种判定各归其位）"
+  echo "PASS replay-bridge：TLC 反例逐步映射到真实调用（七种判定各归其位：复现 / 复现不出 / 映射缺失 / 漏字段 / 丢步 / 空 compared / 证据不足）"
   exit 0
 fi
 echo "FAIL replay-bridge：有判定与预期不符" >&2

@@ -175,3 +175,51 @@ test("等级 L2/L3 但破坏变体列为空 → 报错（S1 出口判据第一�
   }
   rmSync(dir, { recursive: true, force: true });
 });
+
+// —— 2026-12-01 独立评审（GLM-5.3）指出的四处，逐条锁住 ——
+
+test("等级格里的历史注记不误伤：L2（曾 L1，已补回放）应通过", () => {
+  const { dir, base } = makeRepo();
+  const reg = writeRegister(dir, [rowWithLevel("L2（曾 L1，已补回放）").replace("__SYNC__", `基线 ${base}`)]);
+  const r = run(reg, dir);
+  assert.equal(r.code, 0, `历史注记被误判成 L1：${r.out}`);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("等级取首 token：备注里的 L2/L3 不改变当前等级（L1（计划升 L2）+ 报红 不该被 L2 门管）", () => {
+  const { dir, base } = makeRepo();
+  const line = `| P1 | 同一笔钱只扣一次 | me | \`sources/a.ts:1\` | 单实例 | L1（计划升 L2） | — | 0 | — | 报红 | 基线 ${base} | |`;
+  const reg = writeRegister(dir, [line]);
+  const r = run(reg, dir);
+  assert.equal(r.code, 0, `把「计划升 L2」当成当前 L2 了：${r.out}`);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("表头缺「破坏变体」列时不许静默通过（守住 与 非守住 两条路都要报）", () => {
+  const { dir, base } = makeRepo();
+  // 表头删掉「破坏变体 / 证据命令」列
+  const head = "| 编号 | 性质 | owner | 覆盖的文件/函数 | 范围 | 证据等级 | 退出码 | S4 日志 | 状态 | sync commit | 承诺变更证据 |";
+  for (const status of ["守住", "未判定"]) {
+    const p = join(dir, "invariants", `r-${status}.md`);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, [
+      "# 登记表", "", head, "|---|---|---|---|---|---|---|---|---|---|---|",
+      `| P1 | 同一笔钱只扣一次 | me | \`sources/a.ts:1\` | 单实例 | L2 | 0 | — | ${status} | 基线 ${base} | |`,
+      "",
+    ].join("\n"));
+    const r = run(p, dir);
+    assert.equal(r.code, 1, `${status}: 缺列却 exit ${r.code}；${r.out}`);
+    assert.match(r.out, /表头没有「破坏变体」列|这道门没跑/);
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("L2 行破坏变体为空只报一条（不与既有「守住」门重复）", () => {
+  const { dir, base } = makeRepo();
+  const reg = writeRegister(dir, [rowWithLevel("L2", { destruct: "—" }).replace("__SYNC__", `基线 ${base}`)]);
+  const r = run(reg, dir);
+  assert.equal(r.code, 1);
+  const hits = (r.json?.errors ?? []).filter((e) => /破坏变体/.test(e));
+  assert.equal(hits.length, 1, `同一原因报了 ${hits.length} 条：${hits.join(" | ")}`);
+  rmSync(dir, { recursive: true, force: true });
+});

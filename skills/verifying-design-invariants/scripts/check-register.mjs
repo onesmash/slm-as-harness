@@ -153,6 +153,15 @@ function resolveRef(root, ref) {
 
 // 「覆盖同 P1」是合法写法：跟着引用走，别逼人把同一串文件抄两遍（抄两遍就会有一遍过期）。
 // 深度上限防环：P1 同 P2、P2 同 P1 时必须停下来报零样本，而不是栈溢出。
+// 「证据是空的」只能有一个判据、一份词表。
+// 曾经两处门各写一套：一处认「（空）」另一处不认，改一处必漏另一处，
+// 于是同一张表在两道门眼里可以是「空」也可以是「不空」。
+const EMPTY_EVIDENCE = /^(无|n\/a|—|–|-|不适用|（空）|\(空\)|待补|tbd)$/i;
+function isEmptyEvidence(text) {
+  const t = (text ?? "").trim();
+  return t === "" || EMPTY_EVIDENCE.test(t);
+}
+
 const SAME_AS = /同\s*(P[0-9]+)/i;
 
 function filesForRow(row, header, byId, depth = 0) {
@@ -331,7 +340,11 @@ function checkRow(header, row, root) {
   }
 
   // L3 的定义是「L2 + 真实日志」：任何状态写了 L3，都必须有 S4 的 PASS
-  if (/L3/i.test(cell("证据等级"))) {
+  // 等级一律取**首 token**（`^L[123]`），不在整格里找 `L3` 字样：
+  //   「L2（曾 L3）」这类历史注记、备注里提到未来等级，都不该被当成当前等级。
+  const levelText = cell("证据等级").trim();
+  const LEVEL = (levelText.match(/^\s*(L[123])\b/i) || [])[1]?.toUpperCase() || null;
+  if (LEVEL === "L3") {
     const why = !has("S4")
       ? "表头没有「S4 日志」列，无法支撑 L3（L3 = L2 + 真实日志）"
       : !/\bPASS\b/i.test(cell("S4"))
@@ -344,7 +357,7 @@ function checkRow(header, row, root) {
   // 而「守住」的定义是「见过失败 + S3 绿 + 范围写清」。两者合起来是自相矛盾：
   // 真守住了，就不是 L1；还只是 L1，就没守住。这条矛盾此前零拦截，
   // 于是「把 L1 写成守住」是整套登记表里最省力的一条假绿路径。
-  if (bare === "守住" && /\bL1\b/i.test(cell("证据等级"))) {
+  if (bare === "守住" && LEVEL === "L1") {
     const msg = `${id}: 状态写「守住」但证据等级写 L1（挡住假守住的三项证据：见过失败、S3 绿、反例回放）——"守住"至少是 L2；只有模型时状态应为「未判定」`;
     (isPlaceholder ? warns : errors).push(msg);
   }
@@ -352,10 +365,15 @@ function checkRow(header, row, root) {
   // 「报红」是唯一允许挂在低等级的状态：报红本身就可能只由模型给出（L1 也算发现）。
   // 但把「守住」写成 L1 之外，还有一种更难发现的写法——等级写 L2/L3 却完全没有 S2/S3 痕迹。
   // 这里不新增语义，只要求 L2+ 的表里「破坏变体」列真的填了东西（S1 出口判据第一条）。
-  if (/\bL[23]\b/i.test(cell("证据等级")) && has("破坏变体")) {
-    const dv = cell("破坏变体").trim();
-    if (dv === "" || /^(无|n\/a|—|-|不适用|（空）|\(空\))$/i.test(dv)) {
-      (isPlaceholder ? warns : errors).push(`${id}: 证据等级 L2/L3 要求有破坏变体（S1 出口判据第一条），但「破坏变体」列是空的`);
+  //
+  // 与下面 `守住` 分支里那道门的分工：那道门管 `守住` 行，这道门只补**非守住**的 L2/L3
+  // （例如状态写「未判定」但等级标 L2）。不做这个划分，同一行会报两条同因 ERROR。
+  if (LEVEL && LEVEL !== "L1" && bare !== "守住") {
+    if (!has("破坏变体")) {
+      // 整列缺失不是「没问题」，是「这道门根本没跑」——必须说出来，不能静默跳过。
+      (isPlaceholder ? warns : errors).push(`${id}: 证据等级 ${LEVEL} 需要「破坏变体」列做判据，但表头没有这一列——这道门没跑，不是通过`);
+    } else if (isEmptyEvidence(cell("破坏变体"))) {
+      (isPlaceholder ? warns : errors).push(`${id}: 证据等级 ${LEVEL} 要求有破坏变体（S1 出口判据第一条），但「破坏变体」列是空的`);
     }
   }
 
@@ -367,12 +385,12 @@ function checkRow(header, row, root) {
     if (!/\b0\b|\bPASS\b/i.test(evidence)) {
       errors.push(`${id}: 守住 但证据里没有 0/PASS（exit 1 是报红、exit 2 是未判定，都不能算守住）`);
     }
-    // ② 破坏变体：没有见过失败的性质不许记守住
-    if (has("破坏变体")) {
-      const dv = cell("破坏变体").trim();
-      if (dv === "" || /^(无|n\/a|—|-|不适用)$/i.test(dv)) {
-        errors.push(`${id}: 守住 但破坏变体列为空（没见过的失败不算验证）`);
-      }
+    // ② 破坏变体：没有见过失败的性质不许记守住。
+    // 整列缺失时不许静默跳过——「这道门没跑」和「这道门跑过且通过」不是一回事。
+    if (!has("破坏变体")) {
+      errors.push(`${id}: 守住 但表头没有「破坏变体」列——这道门根本没跑，不能算通过`);
+    } else if (isEmptyEvidence(cell("破坏变体"))) {
+      errors.push(`${id}: 守住 但破坏变体列为空（没见过的失败不算验证）`);
     }
     // ③ sync commit：pending 表示代码变了没重跑，只能记未判定
     const commitCell = cell("commit") || cell("sync");
