@@ -86,15 +86,16 @@ async function main() {
     if (step) steps.push(step);
     else unparsed.push(i + 1);
   });
+  // 这一步同时覆盖「只有某几步坏」和「全部步都坏」两种情形：
+  // · ce.actions 为空 → readCounterexample 早就返回 undecided（走不到这里）
+  // · 全部步都坏 → unparsed 覆盖了每一个下标，同样在这里 die
+  // 所以不需要再单独判 steps.length === 0（那会是不可达分支）。
   if (unparsed.length > 0) {
     die(FAIL, "FAIL", `反例第 ${unparsed.join("、")} 步解析不出动作名——不许跳过：跳过之后剩下的步会从头对上模型，全绿也是假的`, {
       totalActions: ce.actions.length,
       unparsedSteps: unparsed,
       parsedSteps: steps.length,
     });
-  }
-  if (steps.length === 0) {
-    die(UNDECIDED, "UNDECIDED", "反例的每条动作都解析不出动作名：格式不认识");
   }
 
   let impl;
@@ -114,7 +115,10 @@ async function main() {
 
   // `compared` 由被测对象自己声明，回放器只能强制它**非空**，不能强制它**正确**。
   // 空的 compared 等于把逐步比对整道判据关掉，却仍然判 PASS —— 那是被测方单方面降低标准。
-  if (!Array.isArray(impl.compared) || impl.compared.length === 0) {
+  if (!Array.isArray(impl.compared)) {
+    die(UNDECIDED, "UNDECIDED", `实现导出的 compared 不是数组（读到 ${typeof impl.compared}）：无法确定要逐字段比对哪些变量，不许猜`);
+  }
+  if (impl.compared.length === 0) {
     die(UNDECIDED, "UNDECIDED", "实现导出的 compared 是空数组：逐步比对会整道跳过，等于没有核对（不许当成通过）");
   }
 

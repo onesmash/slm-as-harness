@@ -68,8 +68,15 @@ fs.writeFileSync("trace-broken-step.json", JSON.stringify(d));
 
 # —— 造空 compared 的被测对象 ——
 # 被测对象把 compared 写空，等于把逐步比对整道判据关掉。回放器必须报 UNDECIDED。
+#
+# **sed 匹配不到目标行时仍然返回 0**：格式一变（加删空格、prettier 重排、改引号），
+# 它会把原文件原样吐出来，这份「被测对象」就退化成 bug-pass —— 于是这条判定
+# 从「验证 compared 守卫」悄悄地变成「验证 bug-pass」，而 expect 只会看到 rc 不符。
+# 所以替换完必须回读确认：没有那行 `compared = []` 就是没造出来，报未判定。
 sed 's/^export const compared = .*$/export const compared = [];/' "$HERE/ledger-bug.mjs" > ledger-empty-compared.mjs \
   || { echo "未判定：造不出 empty-compared 被测对象" >&2; exit 2; }
+grep -qxF 'export const compared = [];' ledger-empty-compared.mjs \
+  || { echo "未判定：empty-compared 被测对象没造出来（ledger-bug.mjs 的 compared 行格式变了）" >&2; exit 2; }
 
 fail=0
 expect() { # $1=名称 $2=预期 rc $3..=命令

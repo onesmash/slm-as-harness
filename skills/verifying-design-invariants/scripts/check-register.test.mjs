@@ -223,3 +223,31 @@ test("L2 行破坏变体为空只报一条（不与既有「守住」门重复�
   assert.equal(hits.length, 1, `同一原因报了 ${hits.length} 条：${hits.join(" | ")}`);
   rmSync(dir, { recursive: true, force: true });
 });
+
+// —— 第二轮独立评审（GLM-5.3）—— 「不建模」与「守住」的互斥 ——
+// 旧行为：这条组合掉进「破坏变体列为空」那道门，报出一个指错方向的理由。
+// 真实矛盾是「不建模的性质不该记守住」——它压根没有模型/破坏变体/回放。
+
+test("不建模 + 守住：报「两者互斥」，不是「破坏变体列为空」", () => {
+  const { dir, base } = makeRepo();
+  const line = `| P1 | 同一笔钱只扣一次 | me | \`sources/a.ts:1\` | 单实例 | 不建模：坏了不贵，由测试覆盖 | — | 0 | — | 守住 | 基线 ${base} | |`;
+  const reg = writeRegister(dir, [line]);
+  const r = run(reg, dir);
+  assert.equal(r.code, 1, `期望 exit 1，得到 ${r.code}；${r.out}`);
+  assert.match(r.out, /不建模/);
+  assert.match(r.out, /互斥/);
+  // 同因两报：不许再出现「破坏变体列为空」那一条
+  const dup = (r.json?.errors ?? []).filter((e) => /破坏变体列为空/.test(e));
+  assert.equal(dup.length, 0, `同因两报：${dup.join(" | ")}`);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("不建模 + 未判定 是合法写法，不该被任何一道门拦", () => {
+  const { dir, base } = makeRepo();
+  const line = `| P1 | 同一笔钱只扣一次 | me | \`sources/a.ts:1\` | 单实例 | 不建模：坏了不贵，由测试覆盖 | — | 2 | — | 未判定 | 基线 ${base} | |`;
+  const reg = writeRegister(dir, [line]);
+  const r = run(reg, dir);
+  const relevant = (r.json?.errors ?? []).filter((e) => /不建模|破坏变体/.test(e));
+  assert.equal(relevant.length, 0, `合法写法被误伤：${relevant.join(" | ")}`);
+  rmSync(dir, { recursive: true, force: true });
+});
